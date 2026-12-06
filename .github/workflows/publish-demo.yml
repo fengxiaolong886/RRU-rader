@@ -3,6 +3,8 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+  schedule:
+    - cron: '23 1 * * *'
 permissions:
   contents: read
 concurrency:
@@ -13,10 +15,14 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
-      - run: test -s demo/index.html
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: node --test tests/*.test.mjs
+      - run: node scripts/build-pages.mjs
       - uses: actions/upload-pages-artifact@v4
         with:
-          path: demo
+          path: _site
   deploy:
     needs: build
     runs-on: ubuntu-latest
