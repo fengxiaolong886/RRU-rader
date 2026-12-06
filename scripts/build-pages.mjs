@@ -34,12 +34,14 @@ try {
       if (Array.isArray(snapshot.entries) && Array.isArray(snapshot.sources) &&
           snapshot.entries.every(entry => sourceList.some(item =>
             item.company === entry.company && canonicalUrl(entry.url, item)))) {
-        db.importSnapshot(snapshot);
+        // The public feed retains the same recent-event window as the radar frontend.
+        db.importSnapshot({ ...snapshot, total: snapshot.entries.length });
       }
     }
     await refresh(db, sourceList);
   }
   const snapshot = await readRadar(db, sourceList);
+  snapshot.total = snapshot.entries.length;
   for (const item of snapshot.sources) {
     if (item.error) item.error = '本轮官网检查未成功';
   }
