@@ -1,0 +1,18 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RRU Radar · 筛选演示</title><style>
+:root{color-scheme:light;--ink:#152b36;--accent:#176d63;--line:#c8d8d7;background:#f4f8f6;color:var(--ink);font:17px/1.65 system-ui,sans-serif}*{box-sizing:border-box}body{margin:0}main{margin:0 auto;max-width:50rem;padding:clamp(2rem,8vw,5rem) 1.25rem}h1{font-size:clamp(2.2rem,6vw,4rem);line-height:1.08;margin:0 0 1rem}h2{line-height:1.2;margin-top:0}section,article{padding:1.4rem;border:1px solid var(--line);border-radius:.65rem;background:white;margin:1.15rem 0}button,select,textarea{font:inherit}button,select{padding:.4rem .7rem;border:1px solid var(--accent);border-radius:.28rem;background:white;color:var(--ink)}button{cursor:pointer}button:hover{background:#e4f1eb}a{color:var(--accent)}textarea{width:100%;min-height:6rem;padding:.55rem;border:1px solid var(--line);border-radius:.3rem}canvas{width:100%;height:auto}footer{margin-top:2rem}label{display:block;margin:.5rem 0}dl{display:grid;grid-template-columns:1fr 1fr;gap:.35rem}dd{margin:0;font-weight:650}[hidden]{display:none!important}
+</style></head><body><main><h1>RRU Radar · 筛选演示</h1><p>用示例条目演示射频行业动态的分类筛选和原始来源跳转。</p>
+<section><label for="topic">主题</label><select id="topic"><option value="">全部</option><option value="standards">标准</option><option value="ecosystem">产业生态</option></select><p id="count" aria-live="polite"></p></section>
+<article data-topic="standards"><h2>3GPP Release 18</h2><p>标准跟踪示例 · 查看规范版本和发布范围。</p><a href="https://www.3gpp.org/specifications-technologies/releases/release-18">3GPP 官方入口</a></article>
+<article data-topic="ecosystem"><h2>开放无线接入网</h2><p>产业生态示例 · 查看开放接口与相关技术资料。</p><a href="https://www.o-ran.org/">O-RAN Alliance</a></article>
+<article data-topic="standards"><h2>ETSI 规范目录</h2><p>标准跟踪示例 · 原文检索与来源核对。</p><a href="https://www.etsi.org/standards">ETSI 官方目录</a></article>
+<p><a href="https://rru-radar.fengxiaolong886.chatgpt.site">正式雷达站点 · 按现有访问权限打开</a></p><footer><a href="https://github.com/fengxiaolong886/RRU-rader">项目源码与使用说明</a></footer></main><script>
+const topic=document.querySelector('#topic');
+const rows=[...document.querySelectorAll('[data-topic]')];
+function filter(){
+  rows.forEach(row=>{row.hidden=Boolean(topic.value && row.dataset.topic!==topic.value);});
+  document.querySelector('#count').textContent=rows.filter(row=>!row.hidden).length+' 条示例';
+}
+topic.addEventListener('change',filter);filter();
+</script></body></html>
