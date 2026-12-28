@@ -1,4 +1,4 @@
-const RADIO_TOPIC = /\b(?:remote\s+radio(?:\s+(?:head|units?))?|radio\s+(?:heads?|units?|hardware|access\s+networks?)|massive\s+mimo|multi[- ]band\s+radio|(?:open|AI)[- ]?RAN|O[- ]?RAN|RRUs?|RRHs?|[248]T[248]R|32T32R|64T64R|AirScale|BladeRRU|OpenBeam|UBR)\b|射频(?:拉远|单元|模块|设备|产品)|多频合一|多载频|大规模\s*MIMO|开放式无线接入|无线接入网/iu;
+const RADIO_TOPIC = /\b(?:remote\s+radio(?:\s+(?:head|units?))?|RAN\s+digital\s+twin|radio\s+(?:heads?|units?|hardware|access\s+networks?)|massive\s+mimo|multi[- ]band\s+radio|(?:open|AI)[- ]?RAN|O[- ]?RAN|RRUs?|RRHs?|[248]T[248]R|32T32R|64T64R|AirScale|BladeRRU|OpenBeam|UBR)\b|射频(?:拉远|单元|模块|设备|产品)|多频合一|多载频|大规模\s*MIMO|开放式无线接入|无线接入网/iu;
 const RADIO_CONTEXT = /\b(?:5G|RAN|mobile|wireless|network|networks|base\s+station|spectrum|telecom)\b|移动通信|无线|基站|频段|频谱|通信网络/iu;
 const OUTSIDE_SCOPE = ['department of war','federal solutions','threat awareness','patent license','patent cross-license','share buyback','stock exchange release','quarterly financial results','financial results','sovereign satcom','optical transport','optical network upgrade','multidomain defense','财务业绩','股份回购'];
 const visibleNewsWhere = `WHERE ${OUTSIDE_SCOPE.map(() => 'instr(lower(title), ?) = 0').join(' AND ')}`;
@@ -156,7 +156,11 @@ function linkCandidates(body, source) {
   return [...new Set([...candidates.keys()].slice(0,2).concat(qualified.map(([url]) => url)))].slice(0,7);
 }
 
-function articleMetadata(body,url) {
+function articleMetadata(body,url,source) {
+  const meta = new Map([...body.matchAll(/<meta\b[^>]*>/giu)].map(([tag]) => [attribute(tag,'property') || attribute(tag,'name'),attribute(tag,'content')]));
+  if (source.publisher && meta.get('author') !== source.publisher) {
+    throw new Error('Article publisher did not match the official source');
+  }
   for (const [,tag,value] of body.matchAll(/(<script\b[^>]*>)([\s\S]*?)<\/script\s*>/giu)) {
     if (attribute(tag,'type') !== 'application/ld+json') continue;
     let parsed;
@@ -164,30 +168,41 @@ function articleMetadata(body,url) {
     const news = (Array.isArray(parsed) ? parsed : parsed?.['@graph'] ?? [parsed]).find(item => item?.datePublished && (item.headline || item.name));
     if (news) return {url,date:news.datePublished,title:news.headline || news.name,summary:news.description};
   }
-  const meta = new Map([...body.matchAll(/<meta\b[^>]*>/giu)].map(([tag]) => [attribute(tag,'property') || attribute(tag,'name'),attribute(tag,'content')]));
   const time = body.match(/<time\b[^>]*\bdatetime\s*=\s*["'][^"']+["'][^>]*>/iu)?.[0];
-  return {url,date:meta.get('article:published_time') || meta.get('datePublished') || attribute(time ?? '','datetime'),title:meta.get('og:title') || element(body,'h1'),summary:meta.get('description')};
+  return {url,date:meta.get('article:published_time') || meta.get('og:article:published_time') || meta.get('datePublished') || attribute(time ?? '','datetime'),title:meta.get('og:title') || element(body,'h1'),summary:meta.get('description')};
+}
+
+async function fetchSource(url, fetcher, options, timeout) {
+  const request = () => fetcher(url,{...options,signal:AbortSignal.timeout(timeout)});
+  try {
+    return await request();
+  } catch (error) {
+    const transient = error?.name === 'TimeoutError' ||
+      ['ETIMEDOUT','EAI_AGAIN','ECONNRESET','UND_ERR_CONNECT_TIMEOUT'].includes(error?.cause?.code);
+    if (!transient) throw error;
+    return request();
+  }
 }
 
 async function fetchArticle(url, source, fetcher) {
-  const options = {redirect:'manual',signal:AbortSignal.timeout(4200),headers:{Accept:'text/html'}};
-  let response = await fetcher(url,options);
+  const options = {redirect:'manual',headers:{Accept:'text/html'}};
+  let response = await fetchSource(url,fetcher,options,4200);
   if (response.status >= 300 && response.status < 400) {
     const location = response.headers.get('location');
     if (location) {
       const redirected = new URL(location,url).href;
-      if (canonicalUrl(redirected,source)) response = await fetcher(redirected,options);
+      if (canonicalUrl(redirected,source)) response = await fetchSource(redirected,fetcher,options,4200);
     }
   }
-  return articleMetadata(await readBody(response),url);
+  return articleMetadata(await readBody(response),url,source);
 }
 
 async function sourceResult(source, fetcher, now) {
   try {
-    const response = await fetcher(source.url, {
-      redirect:'follow', signal:AbortSignal.timeout(8500),
+    const response = await fetchSource(source.url, fetcher, {
+      redirect:'follow',
       headers:{Accept:{rss:'application/rss+xml, application/xml, text/xml, */*',sitemap:'application/xml, text/xml',zte:'application/json'}[source.type] ?? 'text/html'},
-    });
+    },8500);
     const body = await readBody(response);
     let parsed;
     if (source.type === 'linked' || source.type === 'sitemap') {
@@ -241,9 +256,9 @@ export async function refresh(db, sourceList, fetcher = fetch, now = new Date().
         ON CONFLICT(id) DO UPDATE SET last_checked=excluded.last_checked,last_success=COALESCE(excluded.last_success,radar_sources.last_success),
         item_count=CASE WHEN excluded.error IS NULL THEN excluded.item_count ELSE radar_sources.item_count END,error=excluded.error`)
         .bind(source.id,now,error ? null : now,entries.length,error);
-      const articleSql = 'INSERT OR IGNORE INTO radar_events (id,source_id,company,published_date,title,summary,url,collected_at) VALUES (?,?,?,?,?,?,?,?)';
+      const articleSql = 'INSERT OR IGNORE INTO radar_events (id,source_id,company,published_date,title,summary,url,collected_at) SELECT ?,?,?,?,?,?,?,? WHERE NOT EXISTS (SELECT 1 FROM radar_events WHERE source_id=? AND published_date=? AND title=? COLLATE NOCASE)';
       const statements = await Promise.all(entries.filter(article => !alreadyCurated.has(article.url)).map(async article =>
-        db.prepare(articleSql).bind(await fingerprint(article.url),source.id,source.company,article.date,article.title,article.summary,article.url,now)));
+        db.prepare(articleSql).bind(await fingerprint(article.url),source.id,source.company,article.date,article.title,article.summary,article.url,now,source.id,article.date,article.title)));
       const writes = await db.batch([...statements,upsert]);
       newCount += writes.slice(0,-1).reduce((sum,write) => sum + write.meta.changes,0);
     }

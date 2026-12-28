@@ -114,3 +114,39 @@ test('a concurrent refresh exits without collecting until the current lease is r
   complete(new Response(contents));
   assert.equal((await first).newCount,1);
 });
+
+test('collects the two official distribution channels and checks Nokia publisher identity', async () => {
+  const {sourceList} = await import('../worker/sources.mjs');
+  const providers = sourceList.filter(source => ['ericsson','nokia'].includes(source.id));
+  const cision = 'https://news.cision.com/ericsson/r/ericsson-open-ran-radio,c123';
+  const archive = 'https://rss.globenewswire.com/en/search/organization/Nokia%20Oyj';
+  const release = '/news-release/2026/11/18/1/0/en/nokia-open-ran-radio.html';
+  const foreign = '/news-release/2026/11/18/2/0/en/foreign-open-ran-radio.html';
+  const db = database();
+  const html = publisher => `<meta name="author" content="${publisher}"><meta property="og:article:published_time" content="2026-11-18T09:00:00Z"><meta property="og:title" content="Nokia Open RAN radio field trial">`;
+  const original = 'https://www.ericsson.com/en/news/2026/11/open-ran-radio';
+  const title = 'Ericsson announces an Open RAN radio';
+  await db.prepare('INSERT INTO radar_events VALUES (?,?,?,?,?,?,?,?)')
+    .bind('original','ericsson','ericsson','2026-11-18',title,'',original,sameDate).run();
+  let nokiaAttempts = 0;
+  const fetcher = async url => {
+    if (url === archive && nokiaAttempts++ === 0) {
+      throw new TypeError('fetch failed', { cause: { code: 'ETIMEDOUT' } });
+    }
+    if (url === 'https://news.cision.com/ericsson/ListItems?format=rss') return new Response(`<rss><channel>${item('Ericsson announces an Open RAN radio',cision)}</channel></rss>`);
+    if (url === archive) return new Response(`<a href="${release}">Nokia Open RAN radio field trial</a><a href="${foreign}">Foreign Open RAN radio trial</a>`);
+    if (url.endsWith(release)) return new Response(html('Nokia Oyj'));
+    if (url.endsWith(foreign)) return new Response(html('Another organization'));
+    throw new Error('Unexpected URL');
+  };
+  const result = await refresh(db,providers,fetcher,sameDate);
+  assert.equal(result.newCount,1);
+  assert.equal(nokiaAttempts,2);
+  assert.ok(result.sources.every(source => source.status === 'ok'));
+  const entries = (await readRadar(db,providers)).entries;
+  assert.ok(entries.some(entry => entry.url === original));
+  assert.ok(!entries.some(entry => entry.url === cision));
+  assert.ok(entries.some(entry => entry.url.endsWith(release)));
+  assert.ok(!entries.some(entry => entry.url.endsWith(foreign)));
+  assert.equal((await refresh(db,providers,fetcher,sameDate)).newCount,0);
+});
